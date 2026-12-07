@@ -43,6 +43,8 @@ Các điều chỉnh của app được ghi theo ngày trong `src/changelog.json
 Tài xế vào ca / sạc điện (cấp nhiên liệu) / kết thúc ca → bot tự gửi tin theo mẫu kèm ảnh vào nhóm Telegram.
 1. Tạo bot với @BotFather, lấy token. **Không dán token vào chat hay commit vào repo.**
 2. Vercel → Settings → Environment Variables: thêm `TELEGRAM_BOT_TOKEN` (Sensitive), rồi Redeploy.
+
+**GTalk OA (tuỳ chọn):** chạy `supabase/migration-021-notify-channel.sql`, thêm `GTALK_OA_ID`, `GTALK_OA_SECRET` (Sensitive; tuỳ chọn `GTALK_BASE_URL`, mặc định là máy chủ GTalk production) trên Vercel rồi Redeploy. Sau đó vào Cài đặt → Thông báo, nhập ID kênh và chọn kênh gửi cho từng loại tin.
 3. Supabase → SQL Editor: chạy `supabase/migration-008-telegram.sql`.
 4. Thêm bot vào nhóm, rồi trong app: Quản lý → Cài đặt → Thông báo Telegram: nhập Chat ID, bật, Gửi thử, Lưu.
 Mẫu tin nằm trong `api/_telegram.js` (hàm `buildMessage`).

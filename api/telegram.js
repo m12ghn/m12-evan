@@ -5,6 +5,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { getBotInfo, sendToTelegram } from './_telegram.js';
 import { deliver, EVENTS, sweep } from './_deliver.js';
+import { gtalkEnv, sendGtalkText } from './_gtalk.js';
 
 const fail = (res, code, error) => res.status(code).json({ error });
 
@@ -36,9 +37,20 @@ export default async function handler(req, res) {
     if (!isDev) return fail(res, 403, 'Chỉ dev mới có quyền này');
 
     if (b.action === 'status') {
-      if (!token) return res.json({ tokenConfigured: false });
-      try { const bot = await getBotInfo(token); return res.json({ tokenConfigured: true, bot: bot.username }); }
-      catch (e) { return res.json({ tokenConfigured: true, tokenError: e.message }); }
+      const g = gtalkEnv();
+      const gtalk = { configured: g.configured, base: g.base };   // không trả về mã bí mật
+      if (!token) return res.json({ tokenConfigured: false, gtalk });
+      try { const bot = await getBotInfo(token); return res.json({ tokenConfigured: true, bot: bot.username, gtalk }); }
+      catch (e) { return res.json({ tokenConfigured: true, tokenError: e.message, gtalk }); }
+    }
+
+    if (b.action === 'test' && b.channel === 'gtalk') {
+      const g = gtalkEnv();
+      if (!g.configured) return fail(res, 400, 'Chưa cấu hình GTALK_OA_ID / GTALK_OA_SECRET trên Vercel');
+      if (!b.chat_id) return fail(res, 400, 'Thiếu ID kênh GTalk');
+      const mid = await sendGtalkText({ cfg: g, channelId: String(b.chat_id), subjectId: Number(b.subject_id) || 0, text: '✅ Tin thử từ FleetOps — OA đã gửi được vào kênh này.' });
+      await admin.from('telegram_log').insert({ event: 'test', ref_id: null, chat_id: String(b.chat_id), status: 'sent', message_id: mid || null, channel: 'gtalk' }).then(() => {}, () => {});
+      return res.json({ ok: true });
     }
 
     if (b.action === 'test') {
@@ -50,9 +62,9 @@ export default async function handler(req, res) {
     }
 
     if (b.action === 'resend') {
-      const { data: row } = await admin.from('telegram_log').select('event, ref_id, status').eq('id', b.log_id).single();
+      const { data: row } = await admin.from('telegram_log').select('*').eq('id', b.log_id).single();
       if (!row || !['failed', 'skipped'].includes(row.status) || !EVENTS.includes(row.event)) return fail(res, 400, 'Không có tin nào để gửi lại');
-      return res.json(await deliver(ctx, row.event, row.ref_id));
+      return res.json(await deliver(ctx, row.event, row.ref_id, { only: row.channel ?? 'telegram' }));   // gửi lại đúng kênh của dòng nhật ký
     }
 
     if (b.action === 'sweep') return res.json(await sweep(ctx, Number(b.hours) || 2));

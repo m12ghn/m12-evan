@@ -2,14 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { telegramApi } from '../../lib/notify';
 
-interface Cfg { enabled: boolean; default_chat: string; checkin_chat: string; refuel_chat: string; checkout_chat: string; since?: string }
-interface Log { id: number; at: string; event: string; chat_id: string | null; status: 'pending' | 'sent' | 'failed' | 'skipped'; error: string | null }
-interface Status { tokenConfigured: boolean; bot?: string; tokenError?: string }
+type Mode = 'telegram' | 'gtalk' | 'both';
+type EventKey = 'checkin' | 'refuel' | 'checkout';
+interface GtalkCfg { channel?: string; checkin_channel?: string; refuel_channel?: string; checkout_channel?: string; checkin_subject?: string | number; refuel_subject?: string | number; checkout_subject?: string | number; subject?: string | number; photos?: 'vehicle' | 'all' | 'none' }
+interface Cfg { enabled: boolean; default_chat: string; checkin_chat: string; refuel_chat: string; checkout_chat: string; since?: string; modes?: Partial<Record<EventKey, Mode>>; gtalk?: GtalkCfg }
+interface Log { id: number; at: string; event: string; channel?: 'telegram' | 'gtalk'; chat_id: string | null; status: 'pending' | 'sent' | 'failed' | 'skipped'; error: string | null }
+interface Status { tokenConfigured: boolean; bot?: string; tokenError?: string; gtalk?: { configured: boolean; base?: string } }
 interface Hook { configured: boolean; url: string | null; pg_net: boolean; cron: boolean }
 
 const EMPTY: Cfg = { enabled: false, default_chat: '', checkin_chat: '', refuel_chat: '', checkout_chat: '' };
 const EVENT: Record<string, string> = { checkin: 'Vào ca', refuel: 'Sạc điện / đổ nhiên liệu', checkout: 'Kết thúc ca', test: 'Tin thử' };
 // Chat ID: -100… ; nhóm có chủ đề (topic) thêm _mã_topic, vd -1003936059980_8 ; hoặc @tên_kênh
+const MODES: [Mode, string][] = [['telegram', 'Telegram'], ['gtalk', 'GTalk OA'], ['both', 'Cả hai']];
 const validChat = (s: string) => s === '' || /^-?\d{5,}(_\d+)?$/.test(s) || /^@\w{4,}$/.test(s);
 
 export default function TelegramSettings() {
@@ -46,8 +50,22 @@ export default function TelegramSettings() {
     setBusy('');
   };
 
+  const mode = (e: EventKey): Mode => cfg.modes?.[e] ?? 'telegram';
+  const setMode = (e: EventKey, m: Mode) => setCfg({ ...cfg, modes: { ...cfg.modes, [e]: m } });
+  const g = cfg.gtalk ?? {};
+  const setG = (k: keyof GtalkCfg, v: string) => setCfg({ ...cfg, gtalk: { ...g, [k]: v } });
+  const validNum = (s: unknown) => s === undefined || s === '' || /^\d{1,18}$/.test(String(s));
+  const gtalkValid = (['channel', 'checkin_channel', 'refuel_channel', 'checkout_channel', 'subject', 'checkin_subject', 'refuel_subject', 'checkout_subject'] as const).every(k => validNum(g[k]));
+  const usesGtalk = (['checkin', 'refuel', 'checkout'] as const).some(e => mode(e) !== 'telegram');
+  const testGtalk = (channel: string | undefined, subject: string | number | undefined) => wrap('testg', async () => {
+    const ch = String(channel || g.channel || '');
+    if (!ch) throw new Error('Nhập ID kênh GTalk trước khi gửi thử');
+    await telegramApi({ action: 'test', channel: 'gtalk', chat_id: ch, subject_id: String(subject ?? g.subject ?? '') }); await loadLogs();
+    return 'Đã gửi tin thử — kiểm tra kênh GTalk OA';
+  });
+
   const chats: [keyof Cfg, string][] = [['checkin_chat', 'Chat ID — Vào ca'], ['refuel_chat', 'Chat ID — Sạc điện / đổ nhiên liệu'], ['checkout_chat', 'Chat ID — Kết thúc ca']];
-  const allValid = [cfg.default_chat, cfg.checkin_chat, cfg.refuel_chat, cfg.checkout_chat].every(validChat);
+  const allValid = [cfg.default_chat, cfg.checkin_chat, cfg.refuel_chat, cfg.checkout_chat].every(validChat) && gtalkValid;
 
   const save = () => wrap('save', async () => {
     // Lần đầu bật (hoặc chưa có mốc) → chỉ gửi các tin phát sinh từ bây giờ, không gửi lại lịch sử
@@ -55,7 +73,7 @@ export default function TelegramSettings() {
     const { error: e } = await supabase.from('app_settings').upsert({ key: 'telegram', value, updated_at: new Date().toISOString() });
     if (e) throw e;
     setCfg(value);
-    return 'Đã lưu cài đặt Telegram';
+    return 'Đã lưu cài đặt thông báo';
   });
   const resetSince = () => wrap('since', async () => {
     const value = { ...cfg, since: new Date().toISOString() };
@@ -108,14 +126,30 @@ export default function TelegramSettings() {
 
   return (
     <div className="card stack">
-      <h3>✈️ Thông báo Telegram</h3>
-      <p className="muted">Khi tài xế vào ca, sạc điện / đổ nhiên liệu, kết thúc ca, bot tự gửi tin theo mẫu kèm ảnh vào nhóm Telegram.</p>
+      <h3>🔔 Thông báo (Telegram / GTalk OA)</h3>
+      <p className="muted">Khi tài xế vào ca, sạc điện / đổ nhiên liệu, kết thúc ca, hệ thống tự gửi tin theo mẫu kèm ảnh vào Telegram và/hoặc kênh GTalk OA (chọn theo từng loại tin bên dưới).</p>
 
       {status === null ? <p className="muted">Đang kiểm tra bot…</p>
         : status.tokenConfigured && !status.tokenError ? <p style={{ color: 'var(--success)' }}>✓ Bot đã kết nối: <b>@{status.bot}</b></p>
         : <p className="error">⚠️ {status.tokenError ? `Token không hợp lệ: ${status.tokenError}` : <>Chưa có token bot. Vào Vercel → Settings → Environment Variables, thêm biến <code>TELEGRAM_BOT_TOKEN</code> (Sensitive), rồi Redeploy.</>}</p>}
 
-      <label className="row"><input type="checkbox" checked={cfg.enabled} onChange={e => set('enabled', e.target.checked)} /> Bật gửi tin Telegram</label>
+      {status?.gtalk && (status.gtalk.configured
+        ? <p style={{ color: 'var(--success)' }}>✓ GTalk OA đã cấu hình{status.gtalk.base ? <> (<code>{status.gtalk.base}</code>)</> : null}</p>
+        : <p className={usesGtalk ? 'error' : 'muted'}>GTalk OA chưa có thông tin kết nối: thêm biến <code>GTALK_OA_ID</code> và <code>GTALK_OA_SECRET</code> (Sensitive) trên Vercel, rồi Redeploy.</p>)}
+
+      <label className="row"><input type="checkbox" checked={cfg.enabled} onChange={e => set('enabled', e.target.checked)} /> Bật gửi tin</label>
+
+      <h4>Gửi qua kênh nào?</h4>
+      <div className="scroll"><table>
+        <thead><tr><th>Loại tin</th>{MODES.map(([, l]) => <th key={l}>{l}</th>)}</tr></thead>
+        <tbody>
+          {(['checkin', 'checkout', 'refuel'] as const).map(e => (
+            <tr key={e}><td>{EVENT[e]}</td>
+              {MODES.map(([m, l]) => <td key={m}><input type="radio" name={`mode-${e}`} aria-label={`${EVENT[e]}: ${l}`} checked={mode(e) === m} onChange={() => setMode(e, m)} /></td>)}</tr>
+          ))}
+        </tbody>
+      </table></div>
+      <p className="muted">Gợi ý khi chuyển sang GTalk: chọn <b>Cả hai</b> vài ngày để so sánh, thấy ổn rồi chuyển hẳn sang GTalk OA. Mặc định mọi loại tin vẫn gửi Telegram.</p>
 
       <div className="form-grid">
         <label>Chat ID mặc định (dùng cho mọi loại tin)
@@ -130,6 +164,31 @@ export default function TelegramSettings() {
       {!allValid && <p className="error">Chat ID chỉ gồm số (bắt đầu bằng -100…), có thể thêm _mã_topic ở cuối (vd -1003936059980_8), hoặc @tên_kênh</p>}
       <p className="muted">Nhóm có <b>chủ đề (topic)</b>: nhập <code>-100…_mã_topic</code>, ví dụ <code>-1003936059980_8</code> thì tin vào đúng chủ đề số 8. Mỗi loại tin có thể vào một chủ đề khác nhau.</p>
       <p className="muted">Cách lấy Chat ID: thêm bot vào nhóm, gửi một tin bất kỳ, rồi thêm tạm bot <b>@RawDataBot</b> vào nhóm để xem số "chat id" (dạng -100…), xong có thể xóa bot đó khỏi nhóm.</p>
+
+      <h4>GTalk OA</h4>
+      <div className="form-grid">
+        <label>ID kênh (channelId) mặc định
+          <div className="row"><input value={g.channel ?? ''} inputMode="numeric" placeholder="123456789" onChange={e => setG('channel', e.target.value.trim())} style={{ flex: 1 }} />
+            <button className="btn ghost" disabled={busy !== ''} onClick={() => testGtalk(g.channel, g.subject)}>Gửi thử</button></div></label>
+        <label>Mã chủ đề (subjectId) mặc định <span className="muted">(để trống = không dùng)</span>
+          <input value={String(g.subject ?? '')} inputMode="numeric" onChange={e => setG('subject', e.target.value.trim())} /></label>
+        {([['checkin', 'Vào ca'], ['checkout', 'Kết thúc ca'], ['refuel', 'Sạc điện / đổ nhiên liệu']] as const).map(([e, label]) => (
+          <div key={e} className="row" style={{ flexWrap: 'wrap' }}>
+            <label style={{ flex: 1, minWidth: 160 }}>Kênh — {label} <span className="muted">(trống = mặc định)</span>
+              <input value={String(g[`${e}_channel`] ?? '')} inputMode="numeric" onChange={ev => setG(`${e}_channel`, ev.target.value.trim())} /></label>
+            <label style={{ width: 150 }}>Chủ đề
+              <input value={String(g[`${e}_subject`] ?? '')} inputMode="numeric" onChange={ev => setG(`${e}_subject`, ev.target.value.trim())} /></label>
+            <button className="btn ghost" style={{ alignSelf: 'flex-end' }} disabled={busy !== ''} onClick={() => testGtalk(g[`${e}_channel`], g[`${e}_subject`])}>Gửi thử</button>
+          </div>
+        ))}
+        <label>Ảnh gửi sang GTalk
+          <select value={g.photos ?? 'vehicle'} onChange={e => setCfg({ ...cfg, gtalk: { ...g, photos: e.target.value as GtalkCfg['photos'] } })}>
+            <option value="vehicle">Chỉ ảnh xe (bỏ ảnh giấy tờ bảo hiểm / thế chấp)</option>
+            <option value="all">Tất cả ảnh</option>
+            <option value="none">Không gửi ảnh, chỉ chữ</option>
+          </select></label>
+      </div>
+      {!gtalkValid && <p className="error">ID kênh và mã chủ đề của GTalk chỉ gồm chữ số.</p>}
 
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <button className="btn" disabled={busy !== '' || !allValid} onClick={save}>{busy === 'save' ? 'Đang lưu…' : 'Lưu cài đặt'}</button>
@@ -165,17 +224,17 @@ export default function TelegramSettings() {
 
       <h4>Tin gần đây</h4>
       <div className="scroll"><table>
-        <thead><tr><th>Giờ</th><th>Loại</th><th>Nhóm</th><th>Kết quả</th><th></th></tr></thead>
+        <thead><tr><th>Giờ</th><th>Loại</th><th>Kênh</th><th>Nhóm</th><th>Kết quả</th><th></th></tr></thead>
         <tbody>
           {logs.map(l => (
             <tr key={l.id}>
               <td>{new Date(l.at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</td>
-              <td>{EVENT[l.event] ?? l.event}</td><td>{l.chat_id}</td>
+              <td>{EVENT[l.event] ?? l.event}</td><td>{l.channel === 'gtalk' ? 'GTalk' : 'Telegram'}</td><td>{l.chat_id}</td>
               <td>{l.status === 'sent' ? '✓ Đã gửi' : l.status === 'pending' ? '⏳ Đang gửi' : l.status === 'skipped' ? <span style={{ color: 'var(--warning)' }}>⏸ Chưa gửi: {l.error}</span> : <span className="error">✗ {l.error}</span>}</td>
               <td>{(l.status === 'failed' || l.status === 'skipped') && l.event !== 'test' && <button className="btn ghost" disabled={busy !== ''} onClick={() => resend(l.id)}>Gửi lại</button>}</td>
             </tr>
           ))}
-          {logs.length === 0 && <tr><td colSpan={5} className="muted">Chưa có tin nào</td></tr>}
+          {logs.length === 0 && <tr><td colSpan={6} className="muted">Chưa có tin nào</td></tr>}
         </tbody>
       </table></div>
     </div>

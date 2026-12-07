@@ -392,7 +392,9 @@ create table if not exists public.telegram_log (
   error text,
   message_id bigint
 );
-create unique index if not exists telegram_log_once_idx on public.telegram_log (event, ref_id) where status in ('sent','pending');
+alter table public.telegram_log add column if not exists channel text not null default 'telegram' check (channel in ('telegram','gtalk'));   -- kênh gửi
+drop index if exists public.telegram_log_once_idx;
+create unique index if not exists telegram_log_once_idx on public.telegram_log (event, ref_id, channel) where status in ('sent','pending');
 create index if not exists telegram_log_at_idx on public.telegram_log (at desc);
 alter table public.telegram_log enable row level security;
 drop policy if exists "telegram_log: dev xem" on public.telegram_log;

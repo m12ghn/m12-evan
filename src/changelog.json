@@ -1,5 +1,16 @@
 [
   {
+    "date": "2026-12-07",
+    "items": [
+      {
+        "type": "new",
+        "scope": "manager",
+        "title": "Thông báo vào ca / kết thúc ca gửi được sang GTalk OA",
+        "detail": "Cài đặt → Thông báo: mỗi loại tin (vào ca, kết thúc ca, sạc điện) chọn gửi qua Telegram, GTalk OA hoặc cả hai. Mặc định vẫn là Telegram cho đến khi bạn đổi. Tin GTalk gồm album ảnh xe kèm nội dung (mặc định bỏ ảnh giấy tờ), có nút Gửi thử, và nhật ký ghi rõ kênh. Cần chạy migration 021 và thêm biến GTALK_OA_ID, GTALK_OA_SECRET trên Vercel."
+      }
+    ]
+  },
+  {
     "date": "2026-11-16",
     "items": [
       {
