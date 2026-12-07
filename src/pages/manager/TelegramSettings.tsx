@@ -54,7 +54,7 @@ export default function TelegramSettings() {
   const setMode = (e: EventKey, m: Mode) => setCfg({ ...cfg, modes: { ...cfg.modes, [e]: m } });
   const g = cfg.gtalk ?? {};
   const setG = (k: keyof GtalkCfg, v: string) => setCfg({ ...cfg, gtalk: { ...g, [k]: v } });
-  const validNum = (s: unknown) => s === undefined || s === '' || /^\d{1,18}$/.test(String(s));
+  const validNum = (s: unknown) => s === undefined || s === '' || /^\d{1,20}$/.test(String(s));
   const gtalkValid = (['channel', 'checkin_channel', 'refuel_channel', 'checkout_channel', 'subject', 'checkin_subject', 'refuel_subject', 'checkout_subject'] as const).every(k => validNum(g[k]));
   const usesGtalk = (['checkin', 'refuel', 'checkout'] as const).some(e => mode(e) !== 'telegram');
   const testGtalk = (channel: string | undefined, subject: string | number | undefined) => wrap('testg', async () => {
